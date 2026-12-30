@@ -1,6 +1,6 @@
 {
   "name": "itch-manager",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "An alternative itch.io game library and launcher",
   "author": "Kaya",
   "license": "ISC",

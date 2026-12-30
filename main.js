@@ -5,7 +5,7 @@ const fs = require('fs');
 const { spawn, execFile } = require('child_process');
 const extract = require('extract-zip');
 const { LIBRARY_VERSION, SETTINGS_VERSION, versionOf, readSettings, writeSettings } = require('./versions');
-const { crcOf, filesIn, mergeSaves, removeTree } = require('./lib/files');
+const { crcOf, filesIn, mergeSaves, removeTree, renameRetry, flatten } = require('./lib/files');
 const { createLibrary } = require('./lib/library');
 const { path7z } = require('7zip-bin-full');   // reads .7z and .rar
 
@@ -50,6 +50,8 @@ const TOOLBAR_H = 48;
 const ITCH_URL = 'https://itch.io';
 const ITCH_HOST = /(^|\.)itch\.io$/;
 const isItchPage = (u) => u.protocol === 'https:' && ITCH_HOST.test(u.hostname);
+// a game's own page is developer.itch.io/game; browsing lists like itch.io/games/top-rated are not
+const isGamePage = (u) => !!u && isItchPage(u) && !/^(www\.)?itch\.io$/.test(u.hostname) && u.pathname.length > 1;
 const tryUrl = (raw) => { try { return new URL(raw); } catch { return null; } };
 const here = (file) => path.join(__dirname, file);
 
@@ -331,7 +333,27 @@ function createWindow() {
   // Keep target=_blank links in the same view instead of spawning windows
   storeView.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) storeView.webContents.loadURL(url).catch(logLoadError);   // itch:// and the like are ignored
+    // itch.io's Download dialog opens a blank popup first and points it at the download page a moment later
+    else if (url === 'about:blank') return { action: 'allow', overrideBrowserWindowOptions: { show: false, skipTaskbar: true, width: 400, height: 300 } };
     return { action: 'deny' };
+  });
+  // That popup is never shown: wherever it goes, the page loads in the Store tab instead
+  storeView.webContents.on('did-create-window', (popup) => {
+    const pwc = popup.webContents;
+    const finish = () => { if (!popup.isDestroyed()) popup.destroy(); };
+    const redirect = (e) => {
+      if (!/^https?:/i.test(e.url)) return;
+      e.preventDefault();
+      storeView.webContents.loadURL(e.url).catch(logLoadError);
+      finish();
+    };
+    pwc.on('will-frame-navigate', redirect);
+    pwc.on('will-redirect', redirect);
+    pwc.setWindowOpenHandler(({ url }) => {
+      if (/^https?:/i.test(url)) storeView.webContents.loadURL(url).catch(logLoadError);
+      return { action: 'deny' };
+    });
+    setTimeout(finish, 30000);   // a popup that never goes anywhere is cleaned up
   });
 
   // no connection: show a page with a Retry button instead of a blank view
@@ -615,17 +637,6 @@ ipcMain.handle('library:openFolder', async (e, id) => {
   return err ? { ok: false, error: err } : { ok: true };
 });
 
-function flatten(dir) {
-  const entries = fs.readdirSync(dir).filter((n) => n !== '__MACOSX');
-  if (entries.length !== 1) return '';
-  const inner = path.join(dir, entries[0]);
-  if (!fs.statSync(inner).isDirectory()) return '';
-  const tmp = path.join(dir, `.flatten-${Date.now()}`);
-  fs.renameSync(inner, tmp);
-  for (const n of fs.readdirSync(tmp)) fs.renameSync(path.join(tmp, n), path.join(dir, n));
-  fs.rmdirSync(tmp);
-  return entries[0] + '/';
-}
 
 function extract7z(file, dir, onProgress) {
   const exe = path7z.replace('app.asar', 'app.asar.unpacked');   // binaries can't run from inside an asar
@@ -690,14 +701,18 @@ async function installGame({ filePath, pageUrl, downloadUrl, coverUrl, title, au
           if (onExtract && pct !== last) { last = pct; onExtract(pct / 100); }
         },
       });
-      const prefix = flatten(staging);
+      const prefix = await flatten(staging);
       newList = Object.fromEntries(Object.entries(newList)
         .filter(([n]) => !n.startsWith('__MACOSX/'))
         .map(([n, crc]) => [n.slice(prefix.length), crc]));
     } else if (/\.(7z|rar)$/i.test(filePath)) {
       await extract7z(filePath, staging, onExtract);
-      flatten(staging);
-      for (const rel of filesIn(staging)) newList[rel] = await crcOf(path.join(staging, rel));
+      await flatten(staging);
+      const rels = [...filesIn(staging)];   // checked four at a time instead of one by one
+      let next = 0;
+      await Promise.all(Array.from({ length: 4 }, async () => {
+        while (next < rels.length) { const rel = rels[next++]; newList[rel] = await crcOf(path.join(staging, rel)); }
+      }));
     } else {
       fs.copyFileSync(filePath, path.join(staging, path.basename(filePath)));
       newList[path.basename(filePath)] = await crcOf(filePath);
@@ -725,8 +740,8 @@ async function installGame({ filePath, pageUrl, downloadUrl, coverUrl, title, au
 
   // Swap the new copy in. If the game is running, the first rename fails before anything is deleted.
   try {
-    if (fs.existsSync(dest)) fs.renameSync(dest, backup);
-    fs.renameSync(staging, dest);
+    if (fs.existsSync(dest)) await renameRetry(dest, backup);
+    await renameRetry(staging, dest);
   } catch (err) {
     console.error('Swap failed:', err);
     if (!fs.existsSync(dest) && fs.existsSync(backup)) fs.renameSync(backup, dest);   // put the old copy back
@@ -1007,6 +1022,13 @@ function hookDownloads(ses) {
     const from = retrying ? retrying.page : wc.getURL();
     const pageUrl = cleanPageUrl(from);
     const job = updaters.get(wc);
+    // without the game's page there is no right title or cover, so don't guess
+    if (!job && !isGamePage(tryUrl(from))) {
+      event.preventDefault();
+      console.warn('Download refused, not a game page:', from);
+      notice('Open the game page first', 'This download could not be matched to a game. Open the game\'s own page, start the download there, and stay on the page until the progress bar appears.');
+      return;
+    }
     const id = job ? job.id : slugFromUrl(pageUrl);
     const name = item.getFilename();
 

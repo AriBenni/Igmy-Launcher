@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { crcOf, filesIn, mergeSaves, removeTree } = require('../lib/files');
+const { crcOf, filesIn, mergeSaves, removeTree, renameRetry, flatten } = require('../lib/files');
 
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'files-'));
 function make(files) {
@@ -38,4 +38,18 @@ test('deleting a game folder leaves linked folders alone', async () => {
   assert.strictEqual(result.failed, 0);
   assert.strictEqual(fs.existsSync(dir), false);
   assert.strictEqual(read(outside, 'keep.txt'), 'keep');
+});
+
+test('a briefly locked rename is tried again', async () => {
+  let calls = 0;
+  await renameRetry('a', 'b', async () => {
+    if (++calls < 3) throw Object.assign(new Error('locked'), { code: 'EPERM' });
+  });
+  assert.strictEqual(calls, 3);
+});
+
+test('flatten lifts the game out of its wrapper folder', async () => {
+  const dir = make({ 'Game/Game/data.txt': 'x', 'Game/run.exe': 'y' });
+  assert.strictEqual(await flatten(dir), 'Game/');
+  assert.deepStrictEqual(filesIn(dir).sort(), ['Game/data.txt', 'run.exe']);
 });
