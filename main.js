@@ -2,10 +2,11 @@ const { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, Menu, dialog, 
 const { pathToFileURL } = require('url');
 const path = require('path');
 const fs = require('fs');
-const zlib = require('zlib');   // zlib.crc32 needs Node 20.15+ or 22.2+
 const { spawn, execFile } = require('child_process');
 const extract = require('extract-zip');
-const { LIBRARY_VERSION, SETTINGS_VERSION, versionOf, readLibrary, readSettings, writeLibrary, writeSettings } = require('./versions');
+const { LIBRARY_VERSION, SETTINGS_VERSION, versionOf, readSettings, writeSettings } = require('./versions');
+const { crcOf, filesIn, mergeSaves, removeTree } = require('./lib/files');
+const { createLibrary } = require('./lib/library');
 const { path7z } = require('7zip-bin-full');   // reads .7z and .rar
 
 // ---- log file: errors and warnings are kept in <app data>/Logs/main.log ----
@@ -134,22 +135,7 @@ const notice = (title, detail) => ask({ title: String(title), detail: String(det
 ipcMain.handle('app:notice', (e, title, detail) => notice(title, detail));
 
 const dbPath = () => path.join(app.getPath('userData'), 'library.json');
-function loadLib() {
-  try { return readLibrary(dbPath()); } catch { /* try the backup */ }
-  try {
-    const list = readLibrary(dbPath() + '.bak');
-    fs.copyFileSync(dbPath() + '.bak', dbPath());
-    return list;
-  } catch {
-    // keep a damaged file for hand recovery before anything saves over it
-    if (fs.existsSync(dbPath())) fs.copyFileSync(dbPath(), dbPath() + '.corrupt');
-    return [];
-  }
-}
-function saveLib(lib) {
-  try { readLibrary(dbPath()); fs.copyFileSync(dbPath(), dbPath() + '.bak'); } catch { /* nothing good to back up */ }
-  writeLibrary(dbPath(), lib);
-}
+const { loadLib, saveLib, checkLibrary } = createLibrary(dbPath);
 const findGame = (id) => loadLib().find((g) => g.id === id);
 const rmFile = (file) => file && fs.rmSync(file, { force: true });
 const libraryChanged = () => {   // the Library page re-renders itself
@@ -160,40 +146,6 @@ const libraryChanged = () => {   // the Library page re-renders itself
 // ---- keeping saves on reinstall ----
 const manifestPath = (slug) => path.join(app.getPath('userData'), 'Manifests', slug + '.json');
 
-async function crcOf(file) {
-  let crc = 0;
-  for await (const chunk of fs.createReadStream(file)) crc = zlib.crc32(chunk, crc);
-  return crc;
-}
-
-function filesIn(dir, base = dir) {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-    const full = path.join(dir, e.name);
-    if (e.isDirectory()) return filesIn(full, base);
-    return e.isFile() ? [path.relative(base, full).split(path.sep).join('/')] : [];
-  });
-}
-
-// Copies the player's files from the old install into the new one, before the swap
-async function mergeSaves(oldDir, newDir, oldList, newList, backupDir) {
-  for (const rel of filesIn(oldDir)) {
-    if (/^_cover\.\w+$/.test(rel)) continue;
-    const from = path.join(oldDir, rel);
-    const to = path.join(newDir, rel);
-    const crc = await crcOf(from);
-    if (crc === oldList[rel]) continue;               // untouched game file
-    const clash = fs.existsSync(to);
-    if (clash && crc === newList[rel]) continue;      // already identical
-    // carry over if created while playing, or changed by you but not by the new version
-    const keep = oldList[rel] === undefined ? !clash : newList[rel] === oldList[rel];
-    const target = keep ? to : path.join(backupDir, rel);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(from, target);
-  }
-}
-
-// ---- update check ----
-// The date from the "Updated" row in the page's information panel, as milliseconds, or null
 function parseUpdated(html) {
   const m = String(html).match(/<td[^>]*>\s*Updated\s*<\/td>\s*<td[^>]*>\s*<abbr[^>]*\btitle="([^"]+)"/i);
   if (!m) return null;
@@ -458,52 +410,6 @@ const killPids = (pids) => new Promise((resolve) => {
     resolve();
   }
 });
-
-// Empties a folder without freezing the app, a few files at a time, and reports how far it got.
-// A file that stays locked is counted, not fatal.
-async function removeTree(dir, onProgress) {
-  const files = [];
-  const dirs = [];
-  const walk = async (d) => {
-    dirs.push(d);
-    for (const e of await fs.promises.readdir(d, { withFileTypes: true }).catch(() => [])) {
-      const full = path.join(d, e.name);
-      if (e.isDirectory()) await walk(full);
-      else files.push(full);   // links are removed as links, never followed
-    }
-  };
-  await walk(dir);
-
-  const unlink = async (f) => {
-    for (let attempt = 0; attempt < 4; attempt++) {
-      try { await fs.promises.unlink(f); return true; } catch (err) {
-        if (err.code === 'ENOENT') return true;
-        if (err.code === 'EPERM' || err.code === 'EACCES') await fs.promises.chmod(f, 0o666).catch(() => {});   // read-only files
-        if (attempt < 3) await sleep(250 * (attempt + 1));
-      }
-    }
-    return false;
-  };
-
-  let done = 0;
-  let next = 0;
-  let failed = 0;
-  let last = 0;
-  onProgress?.(0, files.length);
-  const worker = async () => {
-    while (next < files.length) {
-      if (!(await unlink(files[next++]))) failed++;
-      done++;
-      if (onProgress && Date.now() - last > 100) { last = Date.now(); onProgress(done, files.length); }
-    }
-  };
-  await Promise.all(Array.from({ length: 8 }, worker));
-  onProgress?.(done, files.length);
-
-  dirs.sort((a, b) => b.length - a.length);   // deepest first
-  for (const d of dirs) { try { await fs.promises.rmdir(d); } catch { /* not empty if a file stayed */ } }
-  return { total: files.length, failed };
-}
 
 // the folder was renamed out of the way already; empty it in the background with a progress bar
 async function backgroundDelete(title, dir, id) {
@@ -2080,41 +1986,12 @@ async function cleanTemp() {
 }
 
 // ---- start-up self-check ----
-const tryList = (file) => { try { return readLibrary(file); } catch { return null; } };
 
 // Runs before the Library page loads, so nothing reads a damaged file first
 async function selfCheck() {
   try {
+    await checkLibrary({ ask, notice });
     const file = dbPath();
-    rmFile(file + '.tmp');   // a save that was cut off half way
-
-    if (!tryList(file)) {
-      const exists = fs.existsSync(file);
-      const bak = tryList(file + '.bak');
-      if (bak && (exists || bak.length)) {
-        const answer = await ask({
-          danger: true,
-          title: exists ? 'Your library file is damaged' : 'Your library file is missing',
-          detail: `A backup from your last save lists ${bak.length} game${bak.length === 1 ? '' : 's'}. ` +
-                  'Restore it, or start with an empty library? ' +
-                  (exists ? 'The damaged file is kept as library.json.corrupt in the app data folder.' : ''),
-          ok: 'Restore backup',
-          cancel: 'Start empty',
-        });
-        if (exists) fs.copyFileSync(file, file + '.corrupt');
-        if (answer === 0) {
-          fs.copyFileSync(file + '.bak', file);
-        } else {
-          fs.copyFileSync(file + '.bak', file + '.old-backup');   // the next save would overwrite the .bak
-          writeLibrary(file, []);
-        }
-      } else if (exists) {
-        fs.copyFileSync(file, file + '.corrupt');
-        fs.rmSync(file);
-        await notice('Your library file was damaged',
-          'No usable backup was found, so the library starts empty. The damaged file was kept as library.json.corrupt in the app data folder.');
-      }
-    }
 
     // bring older files up to date (the old one is kept as library.v1.bak and so on)
     for (const [target, latest, save] of [

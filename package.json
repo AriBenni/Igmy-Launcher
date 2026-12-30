@@ -9,6 +9,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
+    "lint": "eslint .",
     "dist": "electron-builder --win nsis",
     "dist:dir": "electron-builder --win dir"
   },
@@ -17,8 +18,11 @@
     "extract-zip": "^2.0.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "electron": "^45.8.2",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
   },
   "build": {
     "appId": "com.kaya.itchAltLibrary",
@@ -29,6 +33,7 @@
       "preload.js",
       "dialog-preload.js",
       "versions.js",
+      "lib/**",
       "*.html",
       "assets/**"
     ],
