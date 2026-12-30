@@ -1,9 +1,9 @@
 {
   "name": "itch-manager",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Igmy, an independent game library and launcher for itch.io",
   "author": "Kaya",
-  "license": "ISC",
+  "license": "MIT",
   "type": "commonjs",
   "main": "main.js",
   "scripts": {

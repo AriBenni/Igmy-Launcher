@@ -86,7 +86,7 @@ npm start
 ### Build the installer
 
 ```bash id="n7w51b"
-npm init
+npm run dist
 ```
 
 ## Built With
