@@ -1,7 +1,7 @@
 {
   "name": "itch-manager",
   "version": "1.0.1",
-  "description": "An alternative itch.io game library and launcher",
+  "description": "Igmy, an independent game library and launcher for itch.io",
   "author": "Kaya",
   "license": "ISC",
   "type": "commonjs",
@@ -26,7 +26,7 @@
   },
   "build": {
     "appId": "com.kaya.itchAltLibrary",
-    "productName": "Itch Library",
+    "productName": "Igmy",
     "asar": true,
     "files": [
       "main.js",

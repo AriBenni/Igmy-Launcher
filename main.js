@@ -288,7 +288,7 @@ function createWindow() {
   win = new BaseWindow({
     width: 1280,
     height: 800,
-    title: 'Alt Itch Library',
+    title: 'Igmy',
     icon: here('assets/icon.ico'),
     frame: false,
     titleBarStyle: 'hidden',
@@ -301,7 +301,7 @@ function createWindow() {
   const itchSession = session.fromPartition('persist:itch');
   lockPermissions(itchSession);
   lockPermissions(session.defaultSession);
-  itchSession.setUserAgent(itchSession.getUserAgent().replace(/\s+(?:itch[ -]?library|itch-manager)\/\S+/gi, ''));
+  itchSession.setUserAgent(itchSession.getUserAgent().replace(/\s+(?:igmy|itch[ -]?library|itch-manager)\/\S+/gi, ''));
 
   toolbarView = new WebContentsView({ webPreferences: { preload } });
   libraryView = new WebContentsView({ webPreferences: { preload } });
@@ -1299,7 +1299,7 @@ ipcMain.handle('settings:chooseDir', async () => {
   if (picked.canceled) return { ok: false, cancelled: true };
   let dir = path.resolve(picked.filePaths[0]);
   // our own subfolder, so a download can never replace something that was already there
-  if (path.basename(dir) !== 'ItchLibrary') dir = path.join(dir, 'ItchLibrary');
+  if (!['Igmy', 'ItchLibrary'].includes(path.basename(dir))) dir = path.join(dir, 'Igmy');   // ItchLibrary: folders chosen before the rename
   if (isManaged(dir)) return { ok: false, error: 'Choose a folder outside your current game folders.' };
   try { fs.mkdirSync(dir, { recursive: true }); } catch (err) { return { ok: false, error: err.message }; }
   saveSettings({ libraryDir: dir, libraryDirs: [...new Set([...(loadSettings().libraryDirs || []), dir])] });
@@ -1826,9 +1826,9 @@ function hideToTray() {
   if (!win || win.isDestroyed() || !win.isVisible() || tray) return;
   try {
     tray = new Tray(trayImage());
-    tray.setToolTip('Alt Itch Library');
+    tray.setToolTip('Igmy');
     tray.setContextMenu(Menu.buildFromTemplate([
-      { label: 'Open Alt Itch Library', click: showWindow },
+      { label: 'Open Igmy', click: showWindow },
       { type: 'separator' },
       { label: 'Quit', click: () => app.quit() },
     ]));
@@ -2058,7 +2058,7 @@ app.whenReady().then(async () => {
   if (!primary) return;
   const newer = newerFile();       // checked before anything can save over it
   if (newer) {
-    dialog.showErrorBox('Please update Itch Library',
+    dialog.showErrorBox('Please update Igmy',
       `${newer} was saved by a newer version of this app. Nothing has been changed. Install the newer version to open your library.`);
     app.quit();
     return;
