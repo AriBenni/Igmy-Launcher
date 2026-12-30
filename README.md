@@ -33,12 +33,6 @@ No mandatory account. No API key. No unnecessary complexity.
 
 ## Screenshots
 
-### Library
-
-Manage, install, and launch your games from one place.
-
-![Igmy Library](assets/library.png)
-
 ### Store
 
 Browse and discover indie games directly within Igmy.
