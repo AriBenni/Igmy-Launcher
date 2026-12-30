@@ -1,0 +1,51 @@
+{
+  "name": "itch-manager",
+  "version": "1.0.0",
+  "description": "An alternative itch.io game library and launcher",
+  "author": "Kaya",
+  "license": "ISC",
+  "type": "commonjs",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "dist": "electron-builder --win nsis",
+    "dist:dir": "electron-builder --win dir"
+  },
+  "dependencies": {
+    "7zip-bin-full": "^26.6.0",
+    "extract-zip": "^2.0.1"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.kaya.itchAltLibrary",
+    "productName": "Itch Library",
+    "asar": true,
+    "files": [
+      "main.js",
+      "preload.js",
+      "dialog-preload.js",
+      "versions.js",
+      "*.html",
+      "assets/**"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "asarUnpack": [
+      "node_modules/7zip-bin-full/**"
+    ]
+  }
+}

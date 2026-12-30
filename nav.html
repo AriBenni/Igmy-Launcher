@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>
+  body { margin:0; display:flex; gap:8px; background:transparent; overflow:hidden; user-select:none; }
+  button { width:36px; height:36px; padding:0; border:0; border-radius:50%; background:rgba(90,90,90,.7); color:#eee; cursor:pointer; display:flex; align-items:center; justify-content:center; }
+  button:hover { background:rgba(120,120,120,.9); }
+  button:disabled { opacity:.4; cursor:default; }
+  button:disabled:hover { background:rgba(90,90,90,.7); }
+</style></head><body>
+  <button id="back" title="Back" aria-label="Back" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button id="forward" title="Forward" aria-label="Forward" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 5l7 7-7 7"/></svg></button>
+  <script>
+    const back = document.getElementById('back');
+    const forward = document.getElementById('forward');
+    back.onclick = () => window.api.goBack();
+    forward.onclick = () => window.api.goForward();
+    window.api.onNavState((s) => { back.disabled = !s.back; forward.disabled = !s.forward; });
+  </script>
+</body></html>

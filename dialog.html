@@ -1,0 +1,81 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>
+  body { margin:0; font-family:system-ui; background:#222; color:#dfd4d6; user-select:none; overflow:hidden; }
+  #box { border:1px solid #444; border-top:4px solid #fa5c5c; padding:20px; }
+  #box.danger { border-top-color:#c33; }
+  h2 { margin:0 0 8px; font-size:17px; color:#fff; overflow-wrap:anywhere; }
+  p { margin:0; font-size:13px; line-height:1.5; }
+  #list { display:flex; flex-direction:column; gap:6px; margin-top:14px; max-height:260px; overflow-y:auto; }
+  #list:empty { display:none; }
+  #input { display:block; width:100%; box-sizing:border-box; margin-top:14px; padding:8px 10px; background:#333; color:#fff; border:1px solid #555; border-radius:0; font:13px system-ui; user-select:text; }
+  #input:focus { outline:none; border-color:#fa5c5c; }
+  #input[hidden] { display:none; }
+  #buttons { display:flex; justify-content:flex-end; gap:8px; margin-top:20px; }
+  button { padding:8px 16px; border:0; border-radius:0; background:#444; color:#fff; font:13px system-ui; cursor:pointer; }
+  button:hover { background:#666; }
+  button.primary { background:#fa5c5c; }
+  button.primary:hover { background:#e04848; }
+  button.danger { background:#c33; }
+  button.danger:hover { background:#a82828; }
+  button:focus-visible { outline:2px solid #fff; outline-offset:-2px; }
+  #list button { text-align:left; background:#333; flex:none; overflow-wrap:anywhere; }
+  #list button:hover { background:#fa5c5c; }
+  /* scrollbars that match the rest of the app */
+  ::-webkit-scrollbar { width:14px; height:14px; }
+  ::-webkit-scrollbar-track { background:#1b1b1b; }
+  ::-webkit-scrollbar-thumb { background:#4a4a4a; border:3px solid #1b1b1b; border-radius:0; }
+  ::-webkit-scrollbar-thumb:hover { background:#6a6a6a; }
+  ::-webkit-scrollbar-thumb:active { background:#fa5c5c; }
+  ::-webkit-scrollbar-corner { background:#1b1b1b; }
+</style></head><body>
+  <div id="box">
+    <h2 id="title"></h2>
+    <p id="detail"></p>
+    <input id="input" type="text" maxlength="2048" spellcheck="false" hidden>
+    <div id="list"></div>
+    <div id="buttons"></div>
+  </div>
+  <script>
+    const input = document.getElementById('input');
+    let withInput = false;
+
+    function button(text, index, parent, className = '') {
+      const b = document.createElement('button');
+      b.textContent = text;          // textContent: file names come from a website
+      b.className = className;
+      // the first button in a dialog with a text box sends what was typed along with its answer
+      b.onclick = () => window.popup.answer(index, withInput && index === 0 && !parent.matches('#list') ? input.value : undefined);
+      parent.append(b);
+      return b;
+    }
+
+    window.popup.data().then((d) => {
+      document.getElementById('box').className = d.danger ? 'danger' : '';
+      document.getElementById('title').textContent = d.title;
+      document.getElementById('detail').textContent = d.detail || '';
+
+      if (d.input) {
+        withInput = true;
+        input.hidden = false;
+        input.placeholder = d.input.placeholder || '';
+        input.value = d.input.value || '';
+      }
+      (d.options || []).forEach((text, i) => button(text, i, document.getElementById('list')));
+
+      const row = document.getElementById('buttons');
+      const cancel = d.cancel ? button(d.cancel, -1, row) : null;
+      const ok = d.ok ? button(d.ok, 0, row, d.danger ? 'danger' : 'primary') : null;
+
+      window.popup.ready(document.getElementById('box').offsetHeight);
+      if (withInput) { input.focus(); input.select(); }   // typing starts right away
+      else (cancel || ok).focus();   // Enter never confirms a delete by accident
+    });
+
+    addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') window.popup.answer(-1);
+      if (e.key === 'Enter' && withInput && e.target === input) window.popup.answer(0, input.value);
+    });
+  </script>
+</body></html>

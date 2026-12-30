@@ -1,0 +1,154 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src file:">
+<style>
+  body {
+    -webkit-app-region: drag;
+    user-select: none;
+    margin: 0;
+    height: 48px;
+    display: flex;
+    align-items: center;
+    background: #111111;
+    font-family: system-ui;
+    color: #eee;
+    font-size: 13px;
+  }
+  button { -webkit-app-region:no-drag; height:48px; padding:0 22px; border:0; border-radius:0; background:transparent; color:#eee; font:600 14px system-ui; cursor:pointer; }
+  button.active { background:#2e2e2e; }                      /* the tab you're on */
+  button:hover { box-shadow:inset 0 -4px 0 #f35252; }        /* red underline, like itch.io */
+  button:focus-visible { outline:2px solid #f65050; outline-offset:-2px; }
+  button.icon { width:48px; padding:0; display:flex; align-items:center; justify-content:center; }
+  button.icon img { width:20px; height:20px; display:block; }
+  nav { display:flex; }
+  #dl { margin-left:auto; display:flex; gap:16px; min-width:0; flex:1; justify-content:flex-end; padding-left:16px; }   /* clear of the window buttons */
+  .item { -webkit-app-region:no-drag; display:flex; align-items:center; gap:6px; flex:0 1 300px; min-width:0; }
+  .body { flex:1; min-width:0; }
+  .label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; margin-bottom:4px; }
+  .track { height:6px; background:#333; overflow:hidden; }
+  .bar { height:100%; width:0; background:#fa5c5c; transition:width .15s; }
+  .bar.indeterminate { width:40%; transition:none; animation:slide 1s infinite linear; }
+  .bar.done { width:100%; background:#4c4; }
+  .bar.error { width:100%; background:#c33; }
+  .item button { height:24px; width:24px; padding:0; flex:none; font-size:16px; color:#aaa; }
+  .item button:hover { box-shadow:none; background:#333; color:#fff; }
+  .item button.retry { width:auto; padding:0 10px; font-size:12px; color:#fff; background:#444; }
+  .item button.retry:hover { background:#666; }
+  @keyframes slide { from { margin-left:-40%; } to { margin-left:100%; } }
+  #Settings { flex:none; margin-right:140px; }   /* just left of the window buttons */
+</style></head><body>
+  <button id="home" class="icon" title="itch.io home"><img src="assets/itch.png" alt="itch.io home"></button>
+  <nav>
+    <button id="Store" class="active">Store</button>
+    <button id="Library">Library</button>
+  </nav>
+
+  <div id="dl"></div>
+  <button id="Settings" class="icon" title="Settings" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></button>
+  <script>
+    const tabs = ['Store', 'Library', 'Settings'].map((id) => document.getElementById(id));
+    const highlight = (id) => tabs.forEach((t) => t.classList.toggle('active', t.id === id));
+
+    document.getElementById('Store').onclick = () => { highlight('Store'); window.api.showTab('store'); };
+    document.getElementById('Library').onclick = () => { highlight('Library'); window.api.showTab('library'); };
+    document.getElementById('Settings').onclick = (e) => {
+      if (e.currentTarget.classList.contains('active')) return window.api.closeSettings();   // second click closes
+      highlight('Settings');
+      window.api.showTab('settings');
+    };
+    document.getElementById('home').onclick = () => { highlight('Store'); window.api.home(); };
+
+    window.api.onTabChanged(highlight);
+
+    const dl = document.getElementById('dl');
+    const items = new Map();   // game id -> that download's elements
+    const mb = (n) => (n / 1048576).toFixed(1);
+
+    function itemFor(id) {
+      if (items.has(id)) return items.get(id);
+      const el = document.createElement('div'); el.className = 'item';
+      el.innerHTML = '<div class="body"><div class="label"></div><div class="track"><div class="bar"></div></div></div><button class="retry" hidden>Retry</button><button class="x">×</button>';
+      const it = { el, label: el.querySelector('.label'), bar: el.querySelector('.bar'), x: el.querySelector('.x'), retry: el.querySelector('.retry') };
+      dl.append(el);
+      items.set(id, it);
+      return it;
+    }
+    function remove(id) {
+      const it = items.get(id);
+      if (!it) return;
+      clearTimeout(it.timer);   // an old timer must not remove a newer bar with the same id
+      it.el.remove();
+      items.delete(id);
+    }
+
+    window.api.onDownloadProgress((d) => {
+      if (d.phase === 'cancelled') { remove(d.id); return; }
+      const it = itemFor(d.id);
+      clearTimeout(it.timer);
+      it.bar.className = 'bar';
+      it.bar.style.width = '';
+      let text = '';
+      if (d.phase === 'downloading') {
+        if (d.percent == null) {
+          it.bar.classList.add('indeterminate');
+          text = `Downloading ${d.name}`;
+        } else {
+          it.bar.style.width = Math.round(d.percent * 100) + '%';
+          text = `${d.name}: ${mb(d.received)} / ${mb(d.total)} MB`;
+        }
+      } else if (d.phase === 'extracting') {
+        it.bar.style.width = Math.round(d.percent * 100) + '%';
+        text = `Extracting ${d.name}: ${Math.round(d.percent * 100)}%`;
+      } else if (d.phase === 'done') {
+        it.bar.classList.add('done');
+        text = `Added to library: ${d.name}`;
+        it.timer = setTimeout(() => remove(d.id), 4000);
+      } else if (d.phase === 'deleting') {
+        if (d.percent == null) {
+          it.bar.classList.add('indeterminate');
+          text = `Deleting ${d.name}\u2026`;
+        } else {
+          it.bar.style.width = Math.round(d.percent * 100) + '%';
+          text = `Deleting ${d.name}: ${Math.round(d.percent * 100)}%`;
+        }
+      } else if (d.phase === 'deleted') {
+        it.bar.classList.add('done');
+        text = `Deleted: ${d.name}`;
+        it.timer = setTimeout(() => remove(d.id), 4000);
+      } else if (d.phase === 'interrupted') {   // can carry on from where it stopped
+        it.bar.classList.add('error');
+        text = `Interrupted: ${d.name}`;
+      } else if (d.phase === 'error') {
+        it.bar.classList.add('error');
+        text = `Failed: ${d.name}` + (d.error ? `. ${d.error}` : '');
+        if (!d.retry) it.timer = setTimeout(() => remove(d.id), 10000);   // a failure that can be retried stays until dismissed
+      }
+      it.label.textContent = text;
+      it.label.title = text;   // hover to read the whole message
+
+      // Retry carries on an interrupted download, or starts a failed one again
+      it.retry.hidden = !d.retry;
+      it.retry.onclick = async () => {
+        it.retry.hidden = true;
+        it.bar.className = 'bar indeterminate';
+        it.label.textContent = `Retrying ${d.name}\u2026`;
+        let res = null;
+        try { res = await window.api.retryDownload(d.id); } catch (err) { res = { ok: false, error: err.message }; }
+        if (res && !res.ok) {
+          it.bar.className = 'bar error';
+          it.label.textContent = `Could not retry. ${res.error || ''}`;
+          it.label.title = it.label.textContent;
+          it.timer = setTimeout(() => remove(d.id), 10000);
+        }
+      };
+
+      // × cancels a running download, or dismisses a failed one
+      it.x.hidden = !(d.cancellable || d.phase === 'error');
+      it.x.title = d.phase === 'error' ? 'Dismiss' : 'Cancel download';
+      it.x.onclick = () => {
+        if (d.phase === 'error') { remove(d.id); window.api.cancelDownload(d.id); }   // main forgets the retry too
+        else window.api.cancelDownload(d.id);
+      };
+    });
+  </script>
+</body></html>

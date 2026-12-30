@@ -1,0 +1,29 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>
+  body { margin:0; height:100vh; display:flex; align-items:center; justify-content:center; background:#222; color:#dfd4d6; font-family:system-ui; text-align:center; }
+  h1 { margin:0 0 8px; font-size:20px; color:#fff; }
+  p { margin:0 0 20px; font-size:14px; color:#aaa; }
+  button { padding:10px 22px; border:0; background:#fa5c5c; color:#fff; font:14px system-ui; cursor:pointer; }
+  button:hover { background:#e04848; }
+  button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+</style></head><body>
+  <div>
+    <h1>Can&rsquo;t reach itch.io</h1>
+    <p>Check your internet connection. This page reloads by itself when you are back online.</p>
+    <button id="retry">Try again</button>
+  </div>
+  <script>
+    function retry() {
+      let target = 'https://itch.io';
+      try {
+        const u = new URL(new URLSearchParams(location.search).get('u'));
+        if (u.protocol === 'https:') target = u.href;   // only ever goes back to a secure web page
+      } catch { /* use the home page */ }
+      location.href = target;
+    }
+    document.getElementById('retry').onclick = retry;
+    addEventListener('online', retry);
+  </script>
+</body></html>

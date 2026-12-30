@@ -1,0 +1,4 @@
+[
+  { "id": "old-game", "title": "Old Game", "folder": "C:\\Games\\old-game", "addedAt": 1700000000000 },
+  { "id": "local-1", "title": "Added Game", "external": true, "favorite": true, "totalPlayed": 5000 }
+]

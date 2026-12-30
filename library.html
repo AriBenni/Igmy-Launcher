@@ -1,0 +1,529 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src file: data:">
+<style>
+  body { font-family:system-ui; background:#222222; color:#dfd4d6; margin:0; padding:16px 16px 84px; }
+  #grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:16px; }
+  .card { position:relative; aspect-ratio:3/2; overflow:hidden; background:#333 center/cover; }
+
+  /* title and author: bottom left, leaving room for the play button */
+  .info { position:absolute; left:16px; right:132px; bottom:16px; transition:transform .2s ease; }
+  .info h3 { margin:0; font-size:19px; line-height:1.2; color:#fff; text-shadow:0 1px 4px #000; overflow:hidden;
+             display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow-wrap:anywhere; }
+  .info .author { margin-top:2px; font-size:12px; color:rgba(255,255,255,.65); text-shadow:0 1px 3px #000; display:grid; }
+  .author > span { grid-area:1 / 1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; transition:opacity .2s ease; }
+  .author .time { opacity:0; }
+
+  .card button { border:0; padding:0; border-radius:50%; color:#fff; cursor:pointer;
+                 display:flex; align-items:center; justify-content:center; }
+  .card button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+
+  .card .play { position:absolute; right:16px; bottom:16px; width:104px; height:42px; gap:6px; border-radius:6px; background:#b83636; color:#fff; font:600 16px system-ui; transition:background .15s, transform .15s; }
+  .card .play:hover { background:#942a2a; transform:scale(1.06); }
+  .card .play:disabled { background:#666; cursor:default; transform:none; }
+
+  .actions { position:absolute; left:16px; bottom:16px; display:flex; gap:10px; opacity:0; pointer-events:none; transition:opacity .2s; }
+  .card .icon-btn { width:38px; height:38px; background:rgba(0,0,0,.45); }
+  .card .icon-btn:hover { background:rgba(0,0,0,.7); }
+  .card .icon-btn.danger:hover { background:#c33; }
+
+  /* open up when the tile is hovered (but not the play button), or when tabbing through the small buttons */
+  .card:is(:hover:not(:has(.play:hover)), .open, :has(.actions :focus-visible)) .info { transform:translateY(-50px); }
+  .card:is(:hover:not(:has(.play:hover)), .open, :has(.actions :focus-visible)) .actions { opacity:1; pointer-events:auto; }
+  /* the time played takes the place of "by author" while the tile is open */
+  .card:is(:hover:not(:has(.play:hover)), .open, :has(.actions :focus-visible)) .author.has-time .by { opacity:0; }
+  .card:is(:hover:not(:has(.play:hover)), .open, :has(.actions :focus-visible)) .author.has-time .time { opacity:1; }
+
+  /* dark gradient: sits low at rest, rises when the tile opens */
+  .card::before { content:''; position:absolute; inset:0; pointer-events:none;
+                  background:linear-gradient(to bottom, transparent 20%, rgba(0,0,0,.92));
+                  transform:translateY(25%); transition:transform .2s ease; }
+  .card:is(:hover:not(:has(.play:hover)), .open, :has(.actions :focus-visible))::before { transform:translateY(0); }
+
+  .card .update-btn.has-update { background:#f2c200; color:#222; }
+  .card .update-btn.has-update:hover { background:#ffd633; }
+  .dot { position:absolute; top:-6px; left:-6px; width:16px; height:16px; border-radius:50%; background:#f2c200; pointer-events:none; }
+
+  #bar { position:fixed; left:0; right:0; bottom:0; z-index:1; display:flex; justify-content:space-between; gap:24px; padding:56px 16px 10px; background:linear-gradient(to top, rgba(17,17,17,.9), rgba(17,17,17,.55) 45%, transparent); pointer-events:none; }
+  #bar > * { pointer-events:auto; }
+  #bar input, #bar button { background:transparent; color:#eee; border:1px solid transparent; padding:12px 14px; font:15px system-ui; }
+  #bar button { cursor:pointer; }
+  #bar input:hover, #bar button:hover { background:rgba(70,70,70,.5); }
+  #bar input:focus, #bar input:not(:placeholder-shown), #bar button.on { background:#333; border-color:#555; }
+  #bar #search:focus { outline:none; border-color:#fa5c5c; }
+  #search { flex:0 1 420px; min-width:0; }
+
+  .card .fav { position:absolute; top:8px; right:8px; width:30px; height:30px; background:transparent; color:#fff; opacity:0; filter:drop-shadow(0 0 2px #000); }
+  .card:hover .fav, .card .fav:focus-visible { opacity:1; }
+  .card .fav.on { color:#f2c200; }
+  .card .fav.on path { fill:currentColor; }
+  .card .badge { position:absolute; top:8px; left:8px; z-index:1; padding:3px 8px; background:#c33; color:#fff; font:600 12px system-ui; pointer-events:auto; }
+  .rename { width:100%; box-sizing:border-box; background:#222; color:#fff; border:1px solid #fa5c5c; padding:4px 6px; font:600 17px system-ui; outline:none; }
+
+  /* full-size cover */
+  #viewer, #options { position:fixed; inset:0; z-index:5; }
+  #viewer[hidden], #options[hidden], #opanel [hidden] { display:none !important; }
+  #viewer { display:flex; align-items:center; justify-content:center; box-sizing:border-box; padding:64px; background:rgba(0,0,0,.9); }
+  #viewerBox { position:relative; max-width:100%; }
+  #viewer img { display:block; height:calc(100vh - 128px); width:auto; max-width:calc(100vw - 128px); object-fit:contain; box-shadow:0 8px 40px rgba(0,0,0,.7); }
+  /* pinned to the window's corner, so it never moves with the cover */
+  #viewerClose { position:fixed; top:16px; right:16px; width:36px; height:36px; padding:0; border:0; border-radius:50%; background:rgba(255,255,255,.14); color:#fff; cursor:pointer; display:flex; align-items:center; justify-content:center; }
+  #viewerClose:hover { background:#fa5c5c; }
+  #viewerClose:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+
+  /* game options: same look as the main settings page */
+  #options { display:flex; align-items:center; justify-content:center; box-sizing:border-box; padding:24px; background:rgba(0,0,0,.6); }
+  #opanel { position:relative; display:flex; flex-direction:column; width:min(680px, 100%); max-height:100%; background:rgba(17,17,17,.94); border:1px solid #444; }
+  .ohead { display:flex; align-items:center; gap:14px; padding:20px 56px 16px 24px; border-bottom:1px solid rgba(255,255,255,.08); }
+  #othumb { flex:none; width:96px; height:64px; background:#333 center/cover; }
+  .ohinfo { flex:1; min-width:0; }
+  #otitle { margin:0; font-size:20px; color:#fff; overflow-wrap:anywhere; }
+  .otline { display:flex; align-items:baseline; flex-wrap:wrap; column-gap:10px; }
+  #osub { margin-top:0; font-size:12px; color:#aaa; overflow-wrap:anywhere; }
+  #osum { margin-top:6px; font-size:13px; color:#dfd4d6; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow-wrap:anywhere; }
+  #osub:empty, #osum:empty, #ostate:empty { display:none; }
+  #ostate { margin-top:4px; font-size:12px; font-weight:600; }
+  #ostate.bad { color:#ff7b7b; }
+  #ostate.good { color:#6fdc6f; }
+  .obody { overflow-y:auto; padding:2px 24px 16px; }
+  .obody h3 { margin:20px 0 12px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:#999; }
+  .orow { display:flex; gap:12px; align-items:center; margin:0 0 12px 16px; font-size:13px; }   /* indented under its category */
+  .olabel { flex:0 0 120px; color:#dfd4d6; }
+  .octl { flex:1; min-width:0; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .oval { flex:1; min-width:120px; color:#aaa; overflow-wrap:anywhere; }
+  .ohint { margin:-6px 0 12px 148px; font-size:12px; color:#888; }
+  #opanel input[type=text] { flex:1; min-width:0; box-sizing:border-box; padding:8px 10px; background:#333; color:#fff; border:1px solid #555; border-radius:0; font:13px system-ui; }
+  #opanel input[type=text]:focus { outline:none; border-color:#fa5c5c; }
+  #opanel button { padding:8px 16px; border:0; border-radius:0; background:#444; color:#fff; font:13px system-ui; cursor:pointer; }
+  #opanel button:hover:not(:disabled) { background:#666; }
+  #opanel button:disabled { opacity:.4; cursor:default; }
+  #opanel button:focus-visible { outline:2px solid #fff; outline-offset:-2px; }
+  #opanel button.primary { background:#fa5c5c; }
+  #opanel button.primary:hover:not(:disabled) { background:#e04848; }
+  #opanel button.danger { background:#c33; }
+  #opanel button.danger:hover:not(:disabled) { background:#a82828; }
+  #opanel #oclose { position:absolute; top:12px; right:12px; padding:4px 10px; background:transparent; font-size:18px; }
+  #opanel #oclose:hover { background:#444; }
+  #opanel button.oicon { width:34px; height:34px; padding:0; display:flex; align-items:center; justify-content:center; background:transparent; font-size:22px; line-height:1; }
+  #opanel button.oicon:hover:not(:disabled) { background:#444; }
+  #ofav.on { color:#f2c200; }
+  #ofav.on path { fill:currentColor; }
+  .ofoot { display:flex; justify-content:flex-end; gap:8px; padding:14px 24px; border-top:1px solid rgba(255,255,255,.08); }
+
+  /* settings menu */
+  #menu { position:fixed; z-index:6; min-width:190px; padding:4px 0; background:#222; border:1px solid #444; box-shadow:0 6px 18px rgba(0,0,0,.6); }
+  #menu[hidden] { display:none; }
+  #menu button { display:block; width:100%; padding:9px 14px; border:0; background:transparent; color:#eee; font:13px system-ui; text-align:left; cursor:pointer; }
+  #menu button:hover, #menu button:focus-visible { background:#fa5c5c; color:#fff; outline:none; }
+  /* scrollbars that match the rest of the app */
+  ::-webkit-scrollbar { width:14px; height:14px; }
+  ::-webkit-scrollbar-track { background:#1b1b1b; }
+  ::-webkit-scrollbar-thumb { background:#4a4a4a; border:3px solid #1b1b1b; border-radius:0; }
+  ::-webkit-scrollbar-thumb:hover { background:#6a6a6a; }
+  ::-webkit-scrollbar-thumb:active { background:#fa5c5c; }
+  ::-webkit-scrollbar-corner { background:#1b1b1b; }
+</style></head><body>
+  <div id="bar">
+    <input id="search" type="search" placeholder="Search title or author" aria-label="Search library">
+    <button id="sort" title="Sort" aria-label="Sort" aria-haspopup="menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:block"><path d="M4 6h16M4 12h11M4 18h6"/></svg></button>
+  </div>
+  <div id="grid"></div>
+  <div id="menu" role="menu" hidden></div>
+
+  <div id="viewer" hidden role="dialog" aria-modal="true" aria-label="Cover image">
+    <div id="viewerBox">
+      <button id="viewerClose" title="Close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <img id="viewerImg" alt="">
+    </div>
+  </div>
+
+  <div id="options" hidden>
+    <div id="opanel" role="dialog" aria-modal="true" aria-labelledby="otitle">
+      <div class="ohead">
+        <div id="othumb"></div>
+        <div class="ohinfo"><div class="otline"><h2 id="otitle"></h2><div id="osub"></div></div><div id="osum"></div><div id="ostate"></div></div>
+        <button id="ofav" class="oicon" aria-label="Favorite"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg></button>
+      </div>
+      <button id="oclose" title="Close" aria-label="Close">&times;</button>
+
+      <div class="obody">
+        <h3>General</h3>
+        <label class="orow"><span class="olabel">Title</span><span class="octl"><input type="text" id="otitleInput" maxlength="120" spellcheck="false"></span></label>
+        <div class="orow"><span class="olabel">Cover</span><span class="octl"><button id="ochangeCover" aria-haspopup="menu">Change&hellip;</button></span></div>
+
+        <h3>Launch</h3>
+        <label class="orow"><span class="olabel">Launch options</span><span class="octl"><input type="text" id="oargs" maxlength="1000" spellcheck="false" placeholder="for example: -windowed -skipintro"></span></label>
+        <div class="ohint">Added every time the game starts. Put quotes around values with spaces.</div>
+        <div class="orow"><span class="olabel">Program</span><span class="octl"><span class="oval" id="oexe"></span><button id="ochangeExe">Change&hellip;</button><button id="oautoExe">Detect again</button></span></div>
+
+        <h3>Information</h3>
+        <div class="orow"><span class="olabel">Time played</span><span class="octl"><span class="oval" id="otime"></span><button id="oresetTime">Reset</button></span></div>
+        <div class="orow"><span class="olabel">Last played</span><span class="oval" id="olast"></span></div>
+        <div class="orow"><span class="olabel" id="oaddedLabel">Added</span><span class="oval" id="oadded"></span></div>
+        <div class="orow" id="ofileRow"><span class="olabel">File</span><span class="oval" id="ofile"></span></div>
+        <div class="orow" id="osizeRow"><span class="olabel">Size on disk</span><span class="oval" id="osize"></span></div>
+        <div class="orow"><span class="olabel">Location</span><span class="octl"><span class="oval" id="opath"></span><button id="oopenFolder">Open folder</button></span></div>
+        <div class="orow" id="ostoreRow"><span class="olabel">Store page</span><span class="octl"><button id="oopenPage">Open in store</button><button id="ocopyLink">Copy link</button></span></div>
+
+        <h3>Manage</h3>
+        <div class="orow"><span class="octl"><button id="oreinstall">Reinstall latest version</button></span></div>
+        <div class="orow"><span class="octl"><button id="odelete" class="danger">Delete game</button></span></div>
+      </div>
+
+      <div class="ofoot"><button id="ocancel">Cancel</button><button id="osave" class="primary">Save</button></div>
+    </div>
+  </div>
+  <script>
+    const ICONS = {
+      refresh: 'M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z',
+      gear: 'M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
+      trash: 'M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z',
+    };
+
+    function iconButton(title, pathD, onclick, extra = '') {
+      const b = document.createElement('button');
+      b.className = ('icon-btn ' + extra).trim();
+      b.title = title;
+      b.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="${pathD}"/></svg>`;
+      b.onclick = onclick;
+      return b;
+    }
+
+    const $ = (id) => document.getElementById(id);
+    const menu = document.getElementById('menu');
+    const search = document.getElementById('search');
+    const sort = document.getElementById('sort');
+    let menuCard = null;
+
+    // tells the person when something they asked for didn't work (a cancelled dialog isn't a failure)
+    const report = (title) => (res) => { if (!res.ok && !res.cancelled) window.api.notice(title, res.error); };
+
+    function closeMenu() {
+      menu.hidden = true;
+      sort.classList.remove('on');
+      delete menu.dataset.owner;
+      menuCard?.classList.remove('open');
+      menuCard = null;
+    }
+
+    function openMenu(card, anchor, items) {
+      closeMenu();
+      menu.textContent = '';
+      for (const [label, action] of items) {
+        const b = document.createElement('button');
+        b.textContent = label;
+        b.setAttribute('role', 'menuitem');
+        b.onclick = () => { closeMenu(); action(); };
+        menu.append(b);
+      }
+      menuCard = card;
+      card?.classList.add('open');   // keeps the tile open while the menu is showing
+      menu.hidden = false;
+
+      // below the button, or above it when there isn't room
+      const r = anchor.getBoundingClientRect();
+      menu.style.left = Math.max(4, Math.min(r.left, innerWidth - menu.offsetWidth - 4)) + 'px';
+      const below = r.bottom + 4;
+      menu.style.top = (below + menu.offsetHeight > innerHeight ? r.top - menu.offsetHeight - 4 : below) + 'px';
+    }
+
+    addEventListener('pointerdown', (e) => { if (!menu.contains(e.target) && !e.target.closest('.settings, #sort, #ochangeCover')) closeMenu(); });
+    addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (!$('viewer').hidden) closeViewer();
+        else if (!menu.hidden) closeMenu();   // a menu closes before the window under it
+        else if (!$('options').hidden) closeOptions();
+      } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();   // Ctrl+F jumps to the search box
+        if ($('viewer').hidden && $('options').hidden) { search.focus(); search.select(); }
+      } else if (e.key === 'Tab' && !$('options').hidden) {   // keep Tab inside the options window
+        const items = [...$('opanel').querySelectorAll('input, button')].filter((x) => !x.disabled && !x.hidden && x.offsetParent !== null);
+        if (!items.length) return;
+        const first = items[0], last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    });
+    addEventListener('resize', closeMenu);
+    addEventListener('scroll', closeMenu);
+    addEventListener('blur', closeMenu);       // switching tabs or windows
+
+    const SORT_NAMES = { played: 'Last played', playtime: 'Most played', recent: 'Recently added', title: 'Title', author: 'Author', updates: 'Updates first' };
+    let sortBy = null;
+    try { sortBy = localStorage.getItem('sort'); } catch {}
+    if (!SORT_NAMES[sortBy]) sortBy = 'recent';
+    const byTitle = (a, b) => a.title.localeCompare(b.title);
+    const SORTS = {
+      played: (a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0) || byTitle(a, b),
+      playtime: (a, b) => (b.totalPlayed || 0) - (a.totalPlayed || 0) || byTitle(a, b),
+      recent: (a, b) => b.addedAt - a.addedAt,
+      title: byTitle,
+      author: (a, b) => (a.author || '\uffff').localeCompare(b.author || '\uffff') || byTitle(a, b),
+      updates: (a, b) => !!b.updateAt - !!a.updateAt || byTitle(a, b),
+    };
+    search.oninput = () => render();
+    sort.onclick = () => {
+      if (sort.classList.contains('on')) return closeMenu();   // a second click closes it
+      openMenu(null, sort, Object.entries(SORT_NAMES).map(([key, name]) => [
+        (key === sortBy ? '✓ ' : '\u2003 ') + name,
+        () => { sortBy = key; try { localStorage.setItem('sort', key); } catch {} render(); },
+      ]));
+      sort.classList.add('on');
+    };
+    // total time as '45m' or '3h 20m'; nothing under a minute
+    function playtime(ms) {
+      const mins = Math.floor((ms || 0) / 60000);
+      if (mins < 1) return '';
+      return mins < 60 ? mins + 'm' : Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm';
+    }
+    const fmtDate = (ms) => (ms ? new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Never');
+    const fmtSize = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : (b / 1048576).toFixed(1) + ' MB');
+
+    // ---- full-size cover ----
+    function openViewer(g) {
+      $('viewerImg').src = g.cover;
+      $('viewerImg').alt = g.title + ' cover';
+      $('viewer').hidden = false;
+    }
+    function closeViewer() {
+      $('viewer').hidden = true;
+      $('viewerImg').removeAttribute('src');
+    }
+    $('viewerClose').onclick = closeViewer;
+    $('viewer').onclick = (e) => { if (e.target === $('viewer')) closeViewer(); };   // the dark margins close it too
+
+    // ---- game options ----
+    let optId = null;   // the game whose options are open
+    let cur = null;     // its latest details
+
+    function fillOptions(g) {
+      cur = g;
+      $('othumb').style.backgroundImage = g.cover ? `url("${g.cover}")` : '';
+      $('otitle').textContent = g.title;
+      $('osub').textContent = g.author ? 'by ' + g.author : '';
+      $('ofile').textContent = g.fileName || '';
+      $('ofileRow').hidden = !g.fileName;   // added games have no download
+      $('osum').textContent = g.summary || '';
+      $('ostate').className = g.missing ? 'bad' : g.running ? 'good' : '';
+      $('ostate').textContent = g.missing ? 'Game files are missing' : g.running ? 'Running now' : '';
+      $('ofav').classList.toggle('on', !!g.favorite);
+      $('ofav').title = g.favorite ? 'Remove from favorites' : 'Add to favorites';
+      $('ofav').setAttribute('aria-pressed', String(!!g.favorite));
+
+      $('oexe').textContent = g.launcher || (g.missing ? 'Game files are missing' : 'No program found');
+      $('otime').textContent = playtime(g.totalPlayed) || (g.totalPlayed > 0 ? 'Less than a minute' : 'Not played yet');
+      $('olast').textContent = fmtDate(g.lastPlayed);
+      $('oaddedLabel').textContent = g.external ? 'Added' : 'Installed';
+      $('oadded').textContent = fmtDate(g.external ? g.addedAt : g.installedAt || g.addedAt);
+      $('opath').textContent = g.folder || '';
+
+      const locked = !!g.running;   // a running game can't be changed underneath
+      $('ochangeExe').disabled = locked || (g.missing && !g.external);
+      $('oautoExe').disabled = locked || g.missing;
+      $('oresetTime').disabled = locked || !(g.totalPlayed > 0);
+      $('oopenFolder').disabled = g.missing;
+      $('osizeRow').hidden = !!g.external;
+      $('ostoreRow').hidden = !!g.external || !g.pageUrl;
+      $('oreinstall').closest('.orow').hidden = !!g.external;
+      $('oreinstall').disabled = locked;
+      $('oreinstall').textContent = g.missing ? 'Reinstall game' : 'Reinstall latest version';
+      $('odelete').disabled = locked;
+      $('odelete').textContent = g.external || g.missing ? 'Remove from library' : 'Delete game';
+    }
+
+    async function openOptions(id) {
+      const g = (await window.api.listGames()).find((x) => x.id === id);
+      if (!g) return;
+      closeMenu();
+      optId = id;
+      $('otitleInput').value = g.title;
+      $('oargs').value = g.launchArgs || '';
+      $('osize').textContent = 'Calculating\u2026';
+      fillOptions(g);
+      $('options').hidden = false;
+      $('otitleInput').focus();
+      if (!g.external) {
+        const done = (text) => { if (optId === id) $('osize').textContent = text; };
+        window.api.gameSize(id).then((b) => done(b == null ? 'Unknown' : fmtSize(b)), () => done('Unknown'));
+      }
+    }
+    function closeOptions() {
+      $('options').hidden = true;
+      optId = null;
+      cur = null;
+    }
+    async function refreshOptions() {   // keeps what is typed, updates everything else
+      if (!optId) return;
+      const g = (await window.api.listGames()).find((x) => x.id === optId);
+      if (!optId) return;
+      if (!g) return closeOptions();
+      fillOptions(g);
+    }
+
+    // a button that runs one action for the open game, then shows the new state
+    function bind(button, title, action, after) {
+      $(button).onclick = async () => {
+        const id = optId;
+        if (!id) return;
+        try {
+          const res = await action(id);
+          if (res && !res.ok && !res.cancelled) window.api.notice(title, res.error);
+          if (after && res && res.ok) after();
+        } catch (err) {
+          window.api.notice(title, err.message);
+        }
+        refreshOptions();
+      };
+    }
+    // one button, one small menu: choose a file, paste from the clipboard, or go back to the original
+    $('ochangeCover').onclick = () => {
+      if (!optId) return;
+      if (!menu.hidden && menu.dataset.owner === 'cover') return closeMenu();   // a second click closes it
+      const id = optId;
+      const run = async (action, title) => {
+        try { report(title)(await action()); } catch (err) { window.api.notice(title, err.message); }
+        refreshOptions();
+      };
+      const items = [
+        ['Choose image file\u2026', () => run(() => window.api.chooseCover(id, 'file'), 'Could not change cover')],
+        ['Paste from clipboard', () => run(() => window.api.chooseCover(id, 'clipboard'), 'Could not paste the cover')],
+      ];
+      if (cur?.customCover) items.push(['Use original cover', () => run(() => window.api.resetCover(id), 'Could not reset the cover')]);
+      openMenu(null, $('ochangeCover'), items);
+      menu.dataset.owner = 'cover';
+    };
+    bind('ochangeExe', 'Could not change the program', (id) => window.api.chooseExe(id));
+    bind('oautoExe', 'Could not detect the program', (id) => window.api.autoExe(id));
+    bind('oresetTime', 'Could not reset playtime', (id) => window.api.resetPlaytime(id));
+    bind('oopenFolder', 'Could not open the folder', (id) => window.api.openFolder(id));
+    bind('oopenPage', 'Could not open the store page', (id) => window.api.openPage(id), closeOptions);
+    bind('ocopyLink', 'Could not copy the link', (id) => window.api.copyLink(id), () => {
+      $('ocopyLink').textContent = 'Copied!';
+      setTimeout(() => { $('ocopyLink').textContent = 'Copy link'; }, 1500);
+    });
+    bind('oreinstall', 'Could not update', (id) => window.api.updateGame(id), closeOptions);
+    bind('odelete', 'Could not delete', (id) => window.api.deleteGame(id), closeOptions);
+
+    $('ofav').onclick = async () => {
+      if (!optId || !cur) return;
+      await window.api.setFavorite(optId, !cur.favorite);
+      refreshOptions();
+      render();   // moves it to or from the front
+    };
+    async function saveOptions() {
+      const id = optId;
+      if (!id || !cur) return;
+      const title = $('otitleInput').value.trim();
+      const args = $('oargs').value.trim();
+      try {
+        if (title && title !== cur.title) {
+          const res = await window.api.renameGame(id, title);
+          if (!res.ok) window.api.notice('Could not rename', res.error);
+        }
+        if (args !== (cur.launchArgs || '')) {
+          const res = await window.api.setOptions(id, { launchArgs: args });
+          if (!res.ok) window.api.notice('Could not save the launch options', res.error);
+        }
+      } catch (err) {
+        window.api.notice('Could not save', err.message);
+      }
+      closeOptions();
+    }
+    $('osave').onclick = saveOptions;
+    $('ocancel').onclick = closeOptions;
+    $('oclose').onclick = closeOptions;
+    $('options').onclick = (e) => { if (e.target === $('options')) closeOptions(); };   // the dark margins close it
+    for (const id of ['otitleInput', 'oargs']) $(id).onkeydown = (e) => { if (e.key === 'Enter') saveOptions(); };
+
+    let renderId = 0;
+    async function render() {
+      closeMenu();
+      const mine = ++renderId;
+      const all = await window.api.listGames();
+      if (mine !== renderId) return;   // a newer refresh started meanwhile; don't let this older list replace it
+      const q = search.value.trim().toLowerCase();
+      const games = all.filter((g) => `${g.title} ${g.author || ''}`.toLowerCase().includes(q)).sort((a, b) => !!b.favorite - !!a.favorite || SORTS[sortBy](a, b));   // favorites first
+      const grid = document.getElementById('grid');
+      grid.textContent = '';
+      if (!games.length) { grid.textContent = all.length ? 'No games match your search.' : 'No games yet. Download one from the Store tab.'; return; }
+
+      for (const g of games) {
+        const card = document.createElement('div'); card.className = 'card';
+        if (g.cover) card.style.backgroundImage = `url("${g.cover}")`;
+        const h = document.createElement('h3'); h.textContent = g.title;
+        const by = document.createElement('div'); by.className = 'author';
+        const played = playtime(g.totalPlayed);
+        const byName = document.createElement('span'); byName.className = 'by';
+        byName.textContent = g.author ? 'by ' + g.author : '';
+        by.append(byName);
+        if (played) {   // shown in place of the author while hovering
+          const time = document.createElement('span'); time.className = 'time';
+          time.textContent = played + ' played';
+          by.append(time);
+          by.classList.add('has-time');
+        }
+
+        const play = document.createElement('button');
+        play.className = 'play';
+        play.title = g.running ? 'Close game' : g.missing ? 'Game files are missing' : g.launcher ? 'Play' : 'No launcher found';
+        play.setAttribute('aria-label', `${play.title}: ${g.title}`);
+        play.innerHTML = '<svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" ' +
+          `stroke-linejoin="round" stroke-width="${g.running ? 3 : 2}" stroke-linecap="round">` +
+          `<path d="${g.running ? 'M6 6l12 12M18 6L6 18' : 'M8 5l11 7-11 7z'}"/></svg>` +
+          `<span>${g.running ? 'Close' : 'Play'}</span>`;
+        play.disabled = !g.launcher && !g.running;
+        play.onclick = () => (g.running ? window.api.stop(g.id) : window.api.play(g.id));
+
+        const update = iconButton('Reinstall latest version', ICONS.refresh,
+          () => window.api.updateGame(g.id).then(report('Could not update')),
+          g.updateAt ? 'update-btn has-update' : 'update-btn');
+        if (g.updateAt) update.title = 'Possible update: reinstall latest version';
+        if (g.missing) update.title = 'Reinstall: the game files are missing';
+        if (g.updateAt && g.seenAt !== g.updateAt) {
+          const dot = document.createElement('span'); dot.className = 'dot';
+          play.append(dot);
+          card.addEventListener('mouseleave', () => { dot.remove(); window.api.markSeen(g.id); }, { once: true });
+        }
+        const settings = iconButton('Game options', ICONS.gear, () => openOptions(g.id), 'settings');
+        const del = iconButton(g.external || g.missing ? 'Remove from library' : 'Delete game', ICONS.trash,
+          () => window.api.deleteGame(g.id).then(report('Could not delete')), 'danger');
+
+        const actions = document.createElement('div'); actions.className = 'actions';
+        actions.append(...(g.external ? [settings, del] : [update, settings, del]));
+        const info = document.createElement('div'); info.className = 'info';
+        info.append(h, by);
+        const fav = document.createElement('button');
+        const paint = () => {
+          fav.className = g.favorite ? 'fav on' : 'fav';
+          fav.title = g.favorite ? 'Remove from favorites' : 'Add to favorites';
+          fav.setAttribute('aria-label', `${fav.title}: ${g.title}`);
+          fav.setAttribute('aria-pressed', String(!!g.favorite));
+        };
+        fav.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg>';
+        paint();
+        fav.onclick = async () => {
+          g.favorite = !g.favorite;
+          paint();
+          await window.api.setFavorite(g.id, g.favorite);
+          render();   // moves it to or from the front
+        };
+        card.append(info, actions, play, fav);
+        if (g.cover) {   // clicking anywhere on the tile that isn't a button shows the full cover
+          card.classList.add('has-cover');
+          card.addEventListener('click', (e) => { if (!e.target.closest('button')) openViewer(g); });
+        }
+        if (g.missing) {   // the folder was deleted or moved outside this app
+          const badge = document.createElement('span');
+          badge.className = 'badge';
+          badge.textContent = 'Missing';
+          badge.title = 'The game files were deleted or moved. Reinstall it, or remove it from the library.';
+          card.append(badge);
+        }
+        grid.append(card);
+      }
+    }
+
+    render();
+    window.api.onLibraryChanged(() => { render(); refreshOptions(); });
+  </script>
+</body></html>

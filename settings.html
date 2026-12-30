@@ -1,0 +1,127 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>
+  body { font-family:system-ui; background:rgba(0,0,0,.6); color:#dfd4d6; margin:0; height:100vh; display:flex; align-items:center; justify-content:center; font-size:14px; }
+  #panel { position:relative; box-sizing:border-box; width:min(560px, calc(100% - 96px)); max-height:calc(100% - 64px); overflow:auto; padding:24px; background:rgba(17,17,17,.94); border:1px solid #444; }
+  #close { position:absolute; top:12px; right:12px; padding:4px 10px; background:transparent; font-size:18px; }
+  h1 { font-size:20px; color:#fff; margin:0 0 20px; }
+  .row { display:flex; gap:12px; align-items:center; margin-bottom:16px; }
+  button { padding:8px 16px; border:0; background:#444; color:#fff; font:13px system-ui; cursor:pointer; }
+  .row button { flex:0 0 170px; }
+  .row.top { align-items:flex-start; }
+  .top .dirline { padding-top:7px; }
+  .col { flex:0 0 170px; }
+  .split { display:flex; gap:1px; }
+  #size { margin-top:6px; }
+  .row .split #choose { flex:3; padding:8px 4px; }
+  .row .split #reset { flex:1; padding:0; display:flex; align-items:center; justify-content:center; }
+  .split button:disabled { opacity:.4; cursor:default; }
+  #check { background:#c23b3b; }
+  #check:hover { background:#a93131; }
+  #check.none { background:#444; }
+  #check.none:hover { background:#666; }
+  select { background:#333; color:#fff; border:1px solid #555; padding:4px 8px; font:13px system-ui; }
+  .desc { color:#aaa; font-size:13px; min-width:0; overflow-wrap:anywhere; }
+  #dir { cursor:pointer; }
+  #dir:hover, #dir:focus-visible { color:#fff; text-decoration:underline; outline:none; }
+  button:hover { background:#666; }
+  /* scrollbars that match the rest of the app */
+  ::-webkit-scrollbar { width:14px; height:14px; }
+  ::-webkit-scrollbar-track { background:#1b1b1b; }
+  ::-webkit-scrollbar-thumb { background:#4a4a4a; border:3px solid #1b1b1b; border-radius:0; }
+  ::-webkit-scrollbar-thumb:hover { background:#6a6a6a; }
+  ::-webkit-scrollbar-thumb:active { background:#fa5c5c; }
+  ::-webkit-scrollbar-corner { background:#1b1b1b; }
+</style></head><body>
+  <div id="panel" role="dialog" aria-label="Settings">
+  <button id="close" title="Close" aria-label="Close">×</button>
+  <h1>Settings</h1>
+  <label class="row"><input type="checkbox" id="auto"> Check for game updates when the app opens</label>
+  <label class="row"><input type="checkbox" id="minimize"> Minimize to the system tray when a game launches</label>
+  <label class="row">Re-check for updates every <select id="interval"><option value="0">Never</option><option value="3">3 hours</option><option value="6">6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></label>
+  <div class="row"><button id="check">Check for updates</button><span class="desc" id="result" aria-live="polite"></span></div>
+  <div class="row"><button id="add">Add existing game</button><span class="desc">Add a game that is already on your computer.</span></div>
+  <div class="row"><button id="backups">Open backups folder</button><span class="desc">Old files set aside during reinstalls.</span></div>
+  <div class="row"><button id="logs">Open log folder</button><span class="desc">Error details, for troubleshooting.</span></div>
+  <div class="row"><button id="clean">Clear temp files</button><span class="desc" id="cleanResult" aria-live="polite">Leftovers from cancelled or interrupted installs. Backups are kept.</span></div>
+  <div class="row top"><div class="col"><div class="split"><button id="choose">Download folder</button><button id="reset" title="Reset to default folder" aria-label="Reset to default folder"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"/></svg></button></div><div class="desc" id="size"></div></div><span class="desc dirline">New games go to <span id="dir" role="button" tabindex="0"></span></span></div>
+  <div id="status" aria-live="polite"></div>
+  </div>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    $('close').onclick = () => window.api.closeSettings();
+    document.body.onclick = (e) => { if (e.target === document.body) window.api.closeSettings(); };
+    addEventListener('keydown', (e) => { if (e.key === 'Escape') window.api.closeSettings(); });
+    const refresh = () => window.api.getSettings().then((s) => {
+      $('auto').checked = s.checkOnLaunch;
+      $('minimize').checked = !!s.minimizeOnLaunch;
+      $('interval').value = String(s.checkIntervalHours || 0);
+      $('dir').textContent = s.currentDir;
+      $('dir').title = 'Open this folder';
+      $('reset').disabled = !s.libraryDir;   // already the default
+    });
+    const showSize = async () => {
+      $('size').textContent = 'Library size: calculating…';
+      const bytes = await window.api.librarySize();
+      const gb = bytes / 1073741824;
+      $('size').textContent = 'Library size: ' + (gb >= 1 ? gb.toFixed(2) + ' GB' : (bytes / 1048576).toFixed(1) + ' MB');
+    };
+    window.api.onSettingsShown(() => { refresh(); showSize(); });   // fresh folder text and size every time it opens
+    $('interval').onchange = () => window.api.setSettings({ checkIntervalHours: Number($('interval').value) });
+    $('clean').onclick = async () => {
+      $('clean').disabled = true;
+      $('cleanResult').textContent = 'Cleaning\u2026';
+      try {
+        const res = await window.api.clearTemp();
+        const mb = (res.bytes / 1048576).toFixed(1);
+        let text = !res.ok ? res.error
+          : res.items || res.restored
+            ? `Removed ${res.items} item${res.items === 1 ? '' : 's'} (${mb} MB)` + (res.restored ? `, put back ${res.restored} game folder${res.restored === 1 ? '' : 's'} from an interrupted install` : '') + '.'
+            : 'Nothing to clean up.';
+        if (res.stopped) text += ' A download started, so the rest was left alone.';
+        $('cleanResult').textContent = text;
+      } catch (err) {
+        $('cleanResult').textContent = 'Could not clear temp files.';
+      } finally {
+        $('clean').disabled = false;   // never stays greyed out
+        showSize();
+      }
+    };
+    $('minimize').onchange = () => window.api.setSettings({ minimizeOnLaunch: $('minimize').checked });
+    refresh();
+    $('choose').onclick = async () => {
+      const res = await window.api.chooseDir();
+      if (!res.ok && !res.cancelled) window.api.notice('Could not use that folder', res.error);
+      refresh();
+    };
+    $('reset').onclick = async () => { await window.api.resetDir(); refresh(); };
+    $('auto').onchange = () => window.api.setSettings({ checkOnLaunch: $('auto').checked });
+    $('check').onclick = async () => {
+      $('check').disabled = true;
+      $('result').textContent = 'Checking…';
+      try {
+        const found = await window.api.checkUpdates();
+        $('check').classList.toggle('none', !found);
+        $('result').textContent = found ? `New possible updates: ${found}` : 'No new updates found!';
+      } catch (err) {
+        $('result').textContent = 'Could not check for updates.';
+      } finally {
+        $('check').disabled = false;   // never stays greyed out
+      }
+    };
+    $('add').onclick = async () => {
+      const res = await window.api.addGame();
+      if (res.ok) $('status').textContent = 'Game added to your library.';
+      else if (!res.cancelled) window.api.notice('Could not add game', res.error);
+    };
+    const openLibrary = async () => {
+      const err = await window.api.openDataFolder('Library');
+      if (err) window.api.notice('Could not open the folder', err);
+    };
+    $('dir').onclick = openLibrary;
+    $('dir').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLibrary(); } };
+    $('logs').onclick = () => window.api.openDataFolder('Logs');
+    $('backups').onclick = () => window.api.openDataFolder('Backups');
+  </script>
+</body></html>
